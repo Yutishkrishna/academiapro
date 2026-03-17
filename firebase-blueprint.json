@@ -1,0 +1,75 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Stores student profile information.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "The unique ID of the user." },
+        "displayName": { "type": "string", "description": "The name of the student." },
+        "email": { "type": "string", "description": "The email of the student." },
+        "studentId": { "type": "string", "description": "The academic ID of the student." },
+        "semester": { "type": "string", "description": "Current semester." },
+        "course": { "type": "string", "description": "Current course/degree." },
+        "cgpa": { "type": "number", "description": "Current CGPA." }
+      },
+      "required": ["uid", "displayName", "email"]
+    },
+    "Attendance": {
+      "title": "Attendance Record",
+      "description": "Stores attendance for a specific subject.",
+      "type": "object",
+      "properties": {
+        "subject": { "type": "string" },
+        "attended": { "type": "integer" },
+        "total": { "type": "integer" },
+        "lastUpdated": { "type": "string", "format": "date-time" }
+      },
+      "required": ["subject", "attended", "total"]
+    },
+    "Mark": {
+      "title": "Subject Mark",
+      "description": "Stores marks for a specific subject.",
+      "type": "object",
+      "properties": {
+        "subject": { "type": "string" },
+        "internal": { "type": "integer" },
+        "external": { "type": "integer" },
+        "total": { "type": "integer" },
+        "grade": { "type": "string" }
+      },
+      "required": ["subject", "internal", "external", "total", "grade"]
+    },
+    "TimetableEntry": {
+      "title": "Timetable Entry",
+      "description": "A single class entry in the timetable.",
+      "type": "object",
+      "properties": {
+        "day": { "type": "string", "enum": ["Mon", "Tue", "Wed", "Thu", "Fri"] },
+        "time": { "type": "string" },
+        "subject": { "type": "string" },
+        "room": { "type": "string" },
+        "type": { "type": "string" }
+      },
+      "required": ["day", "time", "subject", "room", "type"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Student profile document."
+    },
+    "/users/{userId}/attendance/{subjectId}": {
+      "schema": "Attendance",
+      "description": "Attendance records for the student."
+    },
+    "/users/{userId}/marks/{subjectId}": {
+      "schema": "Mark",
+      "description": "Marks records for the student."
+    },
+    "/users/{userId}/timetable/{entryId}": {
+      "schema": "TimetableEntry",
+      "description": "Timetable entries for the student."
+    }
+  }
+}

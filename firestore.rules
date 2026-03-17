@@ -1,0 +1,108 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: /users/{userId}
+    // Fields:
+    //   - uid: string (required)
+    //   - displayName: string (required)
+    //   - email: string (required)
+    //   - studentId: string (optional)
+    //   - semester: string (optional)
+    //   - course: string (optional)
+    //   - cgpa: number (optional)
+    //
+    // Collection: /users/{userId}/attendance/{subjectId}
+    // Fields:
+    //   - subject: string (required)
+    //   - attended: number (required)
+    //   - total: number (required)
+    //
+    // Collection: /users/{userId}/marks/{subjectId}
+    // Fields:
+    //   - subject: string (required)
+    //   - internal: number (required)
+    //   - external: number (required)
+    //   - total: number (required)
+    //   - grade: string (required)
+    //
+    // Collection: /users/{userId}/timetable/{entryId}
+    // Fields:
+    //   - day: string (required)
+    //   - time: string (required)
+    //   - subject: string (required)
+    //   - room: string (required)
+    //   - type: string (required)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isValidUser(data) {
+      return data.uid is string && data.uid.size() > 0 &&
+             data.displayName is string && data.displayName.size() > 0 &&
+             data.email is string && data.email.size() > 0;
+    }
+
+    function isValidAttendance(data) {
+      return data.subject is string && data.subject.size() > 0 &&
+             data.attended is number && data.attended >= 0 &&
+             data.total is number && data.total >= 0;
+    }
+
+    function isValidMark(data) {
+      return data.subject is string && data.subject.size() > 0 &&
+             data.internal is number && data.external is number &&
+             data.total is number && data.grade is string;
+    }
+
+    function isValidTimetable(data) {
+      return data.day in ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'] &&
+             data.time is string && data.subject is string &&
+             data.room is string && data.type is string;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isOwner(userId) && isValidUser(request.resource.data);
+
+      match /attendance/{subjectId} {
+        allow read: if isOwner(userId);
+        allow write: if isOwner(userId) && isValidAttendance(request.resource.data);
+      }
+
+      match /marks/{subjectId} {
+        allow read: if isOwner(userId);
+        allow write: if isOwner(userId) && isValidMark(request.resource.data);
+      }
+
+      match /timetable/{entryId} {
+        allow read: if isOwner(userId);
+        allow write: if isOwner(userId) && isValidTimetable(request.resource.data);
+      }
+    }
+  }
+}
