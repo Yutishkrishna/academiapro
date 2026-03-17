@@ -19,7 +19,9 @@ import {
   ShieldCheck,
   Zap,
   LogIn,
-  Loader2
+  Loader2,
+  RefreshCw,
+  Database
 } from 'lucide-react';
 import { 
   signInWithPopup, 
@@ -351,13 +353,21 @@ const Dashboard = () => {
   const [timetable, setTimetable] = useState<TimetableEntry[]>([]);
   const [marks, setMarks] = useState<MarkRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  
+  // SRM Sync State
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [showSyncModal, setShowSyncModal] = useState(false);
+  const [srmUsername, setSrmUsername] = useState('');
+  const [srmPassword, setSrmPassword] = useState('');
+  const [syncError, setSyncError] = useState('');
 
   useEffect(() => {
     if (!user) return;
 
     const unsubAttendance = onSnapshot(collection(db, `users/${user.uid}/attendance`), (snapshot) => {
       const data = snapshot.docs.map(doc => doc.data() as AttendanceRecord);
-      setAttendance(data.length > 0 ? data : [
+      if (data.length > 0) setAttendance(data);
+      else if (!isSyncing) setAttendance([
         { subject: 'Mathematics', attended: 28, total: 30, color: 'bg-indigo-600' },
         { subject: 'Physics', attended: 24, total: 30, color: 'bg-emerald-600' },
         { subject: 'Computer Science', attended: 30, total: 30, color: 'bg-amber-600' },
@@ -367,7 +377,8 @@ const Dashboard = () => {
 
     const unsubTimetable = onSnapshot(collection(db, `users/${user.uid}/timetable`), (snapshot) => {
       const data = snapshot.docs.map(doc => doc.data() as TimetableEntry);
-      setTimetable(data.length > 0 ? data : [
+      if (data.length > 0) setTimetable(data);
+      else if (!isSyncing) setTimetable([
         { time: '09:00 AM', subject: 'Mathematics', room: 'Room 302', type: 'Lecture', day: 'Mon' },
         { time: '11:00 AM', subject: 'Physics', room: 'Lab 1', type: 'Practical', day: 'Mon' },
         { time: '01:00 PM', subject: 'Lunch Break', room: 'Cafeteria', type: 'Break', day: 'Mon' },
@@ -377,7 +388,8 @@ const Dashboard = () => {
 
     const unsubMarks = onSnapshot(collection(db, `users/${user.uid}/marks`), (snapshot) => {
       const data = snapshot.docs.map(doc => doc.data() as MarkRecord);
-      setMarks(data.length > 0 ? data : [
+      if (data.length > 0) setMarks(data);
+      else if (!isSyncing) setMarks([
         { subject: 'Mathematics', internal: 25, external: 68, total: 93, grade: 'A+' },
         { subject: 'Physics', internal: 22, external: 60, total: 82, grade: 'A' },
         { subject: 'Computer Science', internal: 24, external: 72, total: 96, grade: 'O' },
@@ -391,7 +403,59 @@ const Dashboard = () => {
       unsubTimetable();
       unsubMarks();
     };
-  }, [user]);
+  }, [user, isSyncing]);
+
+  const handleSrmSync = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    
+    setIsSyncing(true);
+    setSyncError('');
+    
+    try {
+      const response = await fetch('/api/srm/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: srmUsername, password: srmPassword }),
+      });
+      
+      const data = await response.json();
+      
+      if (!response.ok) throw new Error(data.error || 'Sync failed');
+      
+      // Update Firestore with synced data
+      const batch: Promise<any>[] = [];
+      
+      // Update profile
+      batch.push(setDoc(doc(db, 'users', user.uid), { 
+        ...profile, 
+        studentId: data.profile.studentId,
+        semester: data.profile.semester,
+        course: data.profile.course,
+        cgpa: data.profile.cgpa,
+        srmSynced: true
+      }, { merge: true }));
+      
+      // Update attendance
+      data.attendance.forEach((item: AttendanceRecord) => {
+        batch.push(setDoc(doc(db, `users/${user.uid}/attendance`, item.subject), item));
+      });
+      
+      // Update marks
+      data.marks.forEach((item: MarkRecord) => {
+        batch.push(setDoc(doc(db, `users/${user.uid}/marks`, item.subject), item));
+      });
+      
+      await Promise.all(batch);
+      setShowSyncModal(false);
+      setSrmUsername('');
+      setSrmPassword('');
+    } catch (err: any) {
+      setSyncError(err.message);
+    } finally {
+      setIsSyncing(false);
+    }
+  };
 
   if (!user) {
     return (
@@ -464,8 +528,20 @@ const Dashboard = () => {
           {/* Main Content Area */}
           <div className="flex-1 p-8 bg-white overflow-y-auto">
             <header className="flex justify-between items-center mb-8">
-              <h2 className="text-2xl font-bold text-zinc-900 capitalize">{activeTab}</h2>
+              <div>
+                <h2 className="text-2xl font-bold text-zinc-900 capitalize">{activeTab}</h2>
+                <p className="text-xs text-zinc-500 font-medium mt-1">
+                  {isSyncing ? 'Syncing with SRM Academia...' : 'Real-time academic data'}
+                </p>
+              </div>
               <div className="flex items-center gap-4">
+                <button 
+                  onClick={() => setShowSyncModal(true)}
+                  className="hidden sm:flex items-center gap-2 bg-indigo-600 text-white px-4 py-2 rounded-xl text-xs font-bold hover:bg-indigo-700 transition-all shadow-lg shadow-indigo-100"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`} />
+                  Sync from SRM
+                </button>
                 <div className="text-right hidden sm:block">
                   <p className="text-xs text-zinc-500 font-medium">Current Semester</p>
                   <p className="text-sm font-bold text-zinc-900">{profile?.semester || 'Semester 4'}, {profile?.course || 'B.Tech CSE'}</p>
@@ -475,6 +551,97 @@ const Dashboard = () => {
                 </div>
               </div>
             </header>
+
+            {/* Sync Modal */}
+            <AnimatePresence>
+              {showSyncModal && (
+                <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+                  <motion.div 
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    onClick={() => !isSyncing && setShowSyncModal(false)}
+                    className="absolute inset-0 bg-zinc-900/60 backdrop-blur-sm"
+                  />
+                  <motion.div 
+                    initial={{ opacity: 0, scale: 0.9, y: 20 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.9, y: 20 }}
+                    className="relative w-full max-w-md bg-white rounded-[2rem] p-8 shadow-2xl border border-zinc-200"
+                  >
+                    <div className="flex justify-between items-start mb-6">
+                      <div className="w-12 h-12 bg-indigo-50 rounded-2xl flex items-center justify-center">
+                        <Database className="w-6 h-6 text-indigo-600" />
+                      </div>
+                      <button 
+                        onClick={() => !isSyncing && setShowSyncModal(false)}
+                        className="text-zinc-400 hover:text-zinc-900 transition-colors"
+                      >
+                        <X className="w-6 h-6" />
+                      </button>
+                    </div>
+                    
+                    <h3 className="text-2xl font-bold text-zinc-900 mb-2">Connect SRM Account</h3>
+                    <p className="text-zinc-500 text-sm mb-8 leading-relaxed">
+                      Enter your SRM Academia credentials to securely sync your attendance, marks, and timetable.
+                    </p>
+                    
+                    <form onSubmit={handleSrmSync} className="space-y-4">
+                      <div className="space-y-2">
+                        <label className="text-xs font-bold text-zinc-400 uppercase tracking-wider">NetID / Register Number</label>
+                        <input 
+                          required
+                          type="text" 
+                          value={srmUsername}
+                          onChange={(e) => setSrmUsername(e.target.value)}
+                          placeholder="e.g. RA2111003010001"
+                          className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3 text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-indigo-500 transition-colors"
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <label className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Password</label>
+                        <input 
+                          required
+                          type="password" 
+                          value={srmPassword}
+                          onChange={(e) => setSrmPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3 text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-indigo-500 transition-colors"
+                        />
+                      </div>
+                      
+                      {syncError && (
+                        <div className="p-4 bg-rose-50 border border-rose-100 rounded-xl text-rose-600 text-xs font-medium">
+                          {syncError}
+                        </div>
+                      )}
+                      
+                      <button 
+                        disabled={isSyncing}
+                        type="submit"
+                        className="w-full bg-indigo-600 text-white py-4 rounded-xl font-bold hover:bg-indigo-700 transition-all shadow-xl shadow-indigo-100 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        {isSyncing ? (
+                          <>
+                            <Loader2 className="w-5 h-5 animate-spin" />
+                            Syncing Data...
+                          </>
+                        ) : (
+                          <>
+                            <RefreshCw className="w-5 h-5" />
+                            Start Sync
+                          </>
+                        )}
+                      </button>
+                    </form>
+                    
+                    <p className="mt-6 text-[10px] text-zinc-400 text-center leading-relaxed">
+                      Your credentials are used only for this session to fetch your data and are never stored on our servers.
+                    </p>
+                  </motion.div>
+                </div>
+              )}
+            </AnimatePresence>
 
             <AnimatePresence mode="wait">
               {activeTab === 'overview' && (
